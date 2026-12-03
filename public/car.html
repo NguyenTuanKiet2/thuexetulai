@@ -15,7 +15,7 @@
 <script src="/common.js"></script>
 <script>
 const id = new URLSearchParams(location.search).get('id');
-let car, booked = [], blocked = [], start = null, end = null, startTime = '', endTime = '', rangePending = false, view = new Date();
+let car, demoMode = false, booked = [], blocked = [], start = null, end = null, startTime = '', endTime = '', rangePending = false, view = new Date();
 view.setDate(1);
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -35,33 +35,40 @@ const timeOptions = (first, last, selected) => {
 
 async function load() {
   try { car = await api('/api/cars/' + encodeURIComponent(id)); }
-  catch (e) { $('#app').innerHTML = `<div class="msg err" style="margin-top:28px">${esc(e.message)} <a href="/">Về trang chủ</a></div>`; return; }
+  catch (e) {
+    if (e.status !== 404) { $('#app').innerHTML = `<div class="msg err" style="margin-top:28px">${esc(e.message)} <a href="/">Về trang chủ</a></div>`; return; }
+    try { await api('/api/cars'); }
+    catch (listError) {
+      if (listError.status !== 404) { $('#app').innerHTML = `<div class="msg err" style="margin-top:28px">${esc(listError.message)} <a href="/">Về trang chủ</a></div>`; return; }
+      try {
+        const cars = await loadDemoCars();
+        car = cars.find((x) => String(x.id) === String(id));
+        if (!car) throw new Error('Không tìm thấy xe trong dữ liệu demo');
+        demoMode = true;
+      } catch (demoError) {
+        $('#app').innerHTML = `<div class="msg err" style="margin-top:28px">${esc(demoError.message)} <a href="/">Về trang chủ</a></div>`;
+        return;
+      }
+    }
+    if (!demoMode) { $('#app').innerHTML = `<div class="msg err" style="margin-top:28px">${esc(e.message)} <a href="/">Về trang chủ</a></div>`; return; }
+  }
   document.title = car.name + ' - Thuê Xe Tự Lái';
+  const adminLink = document.querySelector('nav a[href="/admin.html"]');
+  if (adminLink) adminLink.hidden = demoMode;
   booked = car.booked;
   blocked = car.blocked;
   if (!startTime) startTime = car.open_time;
   if (!endTime) endTime = car.close_time;
-  if (!$('#cal')) renderPage();
+  if (!$('#app .detail')) renderPage();
+  if (demoMode) return;
   renderCal();
 }
 
 function renderPage() {
   const imgs = car.images;
-  $('#app').innerHTML = `
-  <div class="detail">
-    <section class="gallery">
-      <div class="main" id="mainPic">${imgs.length ? `<img src="${imgUrl(imgs[0].filename)}" alt="${esc(car.name)}">` : 'Chưa có ảnh'}</div>
-      ${imgs.length > 1 ? `<div class="thumbs">${imgs.map((im, i) => `<button type="button" class="${i ? '' : 'on'}" data-img="${esc(im.filename)}" aria-label="Ảnh ${i + 1}"><img src="${imgUrl(im.filename)}" alt=""></button>`).join('')}</div>` : ''}
-      <h1>${esc(car.name)}</h1>
-      <div class="price">${money(car.price_per_day)} <small>/ ngày</small></div>
-      <div class="specs">
-        <div><b>${car.seats}</b><span>chỗ ngồi</span></div>
-        <div><b>${esc(car.transmission)}</b><span>hộp số</span></div>
-        <div><b>${esc(car.fuel)}</b><span>nhiên liệu</span></div>
-      </div>
-      <p>${esc(car.description).replace(/\n/g, '<br>')}</p>
-    </section>
-    <section>
+  const bookingSection = demoMode
+    ? `<section class="panel"><h2>Bản xem trước</h2><p>Đặt xe và xem lịch trực tuyến cần kết nối máy chủ.</p><a class="btn" href="/contact.html">Liên hệ</a></section>`
+    : `<section>
       <div class="panel" id="cal"></div>
       <form class="panel" id="form" style="margin-top:16px" novalidate>
         <h2>Đặt xe</h2>
@@ -77,12 +84,29 @@ function renderPage() {
         <div id="result"></div>
         <button class="btn" id="submit" type="submit" disabled>Gửi yêu cầu đặt xe</button>
       </form>
+    </section>`;
+  $('#app').innerHTML = `
+  <div class="detail">
+    <section class="gallery">
+      <div class="main" id="mainPic">${imgs.length ? `<img src="${imgUrl(imgs[0].filename)}" alt="${esc(car.name)}">` : 'Chưa có ảnh'}</div>
+      ${imgs.length > 1 ? `<div class="thumbs">${imgs.map((im, i) => `<button type="button" class="${i ? '' : 'on'}" data-img="${esc(im.filename)}" aria-label="Ảnh ${i + 1}"><img src="${imgUrl(im.filename)}" alt=""></button>`).join('')}</div>` : ''}
+      <h1>${esc(car.name)}</h1>
+      <div class="price">${money(car.price_per_day)} <small>/ ngày</small></div>
+      <div class="specs">
+        <div><b>${car.seats}</b><span>chỗ ngồi</span></div>
+        <div><b>${esc(car.transmission)}</b><span>hộp số</span></div>
+        <div><b>${esc(car.fuel)}</b><span>nhiên liệu</span></div>
+      </div>
+      <p>${esc(car.description).replace(/\n/g, '<br>')}</p>
     </section>
+    ${bookingSection}
   </div>`;
   document.addEventListener('click', onThumb);
-  $('#form').addEventListener('submit', submit);
-  $('#pickupTime').onchange = (e) => { startTime = e.target.value; updateSummary(); };
-  $('#returnTime').onchange = (e) => { endTime = e.target.value; updateSummary(); };
+  if (!demoMode) {
+    $('#form').addEventListener('submit', submit);
+    $('#pickupTime').onchange = (e) => { startTime = e.target.value; updateSummary(); };
+    $('#returnTime').onchange = (e) => { endTime = e.target.value; updateSummary(); };
+  }
 }
 
 function onThumb(e) {

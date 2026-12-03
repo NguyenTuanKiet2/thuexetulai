@@ -20,20 +20,33 @@
 <script>
 (async () => {
   const list = $('#list');
+  let cars, demo = false;
   try {
-    const cars = await api('/api/cars');
-    if (!cars.length) { list.innerHTML = '<p class="lead">Chưa có xe nào. Vào trang Quản trị để thêm xe.</p>'; return; }
-    list.innerHTML = cars.map((c) => `
-      <a class="card" href="/car.html?id=${c.id}">
-        <div class="pic">${c.cover ? `<img src="${imgUrl(c.cover)}" alt="${esc(c.name)}" loading="lazy">` : 'Chưa có ảnh'}</div>
-        <div class="body">
-          <div class="row"><h3>${esc(c.name)}</h3>
-            <span class="badge ${c.available_today ? 'ok' : 'busy'}">${c.available_today ? 'Trống hôm nay' : 'Có lịch hôm nay'}</span></div>
-          <div class="chips"><span class="chip">${c.seats} chỗ</span><span class="chip">${esc(c.transmission)}</span><span class="chip">${esc(c.fuel)}</span></div>
-          <div class="price">${money(c.price_per_day)} <small>/ ngày</small></div>
-        </div>
-      </a>`).join('');
-  } catch (e) { list.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+    cars = await api('/api/cars');
+  } catch (e) {
+    if (e.status !== 404) { list.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; return; }
+    try { cars = await loadDemoCars(); demo = true; }
+    catch (demoError) { list.innerHTML = `<div class="msg err">${esc(demoError.message)}</div>`; return; }
+  }
+  if (!cars.length) { list.innerHTML = '<p class="lead">Chưa có xe nào.</p>'; return; }
+  if (demo) {
+    const notice = document.createElement('p');
+    notice.className = 'msg';
+    notice.textContent = 'Bản demo chỉ xem thông tin xe; đặt xe và quản trị cần máy chủ hoạt động.';
+    list.before(notice);
+    const adminLink = document.querySelector('nav a[href="/admin.html"]');
+    if (adminLink) adminLink.hidden = true;
+  }
+  list.innerHTML = cars.map((c) => `
+    <a class="card" href="/car.html?id=${c.id}">
+      <div class="pic">${c.cover ? `<img src="${imgUrl(c.cover)}" alt="${esc(c.name)}" loading="lazy">` : 'Chưa có ảnh'}</div>
+      <div class="body">
+        <div class="row"><h3>${esc(c.name)}</h3>
+          <span class="badge ${c.available_today ? 'ok' : 'busy'}">${c.available_today ? 'Trống hôm nay' : 'Có lịch hôm nay'}</span></div>
+        <div class="chips"><span class="chip">${c.seats} chỗ</span><span class="chip">${esc(c.transmission)}</span><span class="chip">${esc(c.fuel)}</span></div>
+        <div class="price">${money(c.price_per_day)} <small>/ ngày</small></div>
+      </div>
+    </a>`).join('');
 })();
 </script>
 </body>

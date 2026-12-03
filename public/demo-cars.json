@@ -1,0 +1,53 @@
+[
+  {
+    "id": 1,
+    "name": "Toyota Vios 2022",
+    "brand": "Toyota",
+    "seats": 5,
+    "transmission": "Số tự động",
+    "fuel": "Xăng",
+    "price_per_day": 700000,
+    "description": "Xe sedan gọn gàng, tiết kiệm xăng, phù hợp đi trong thành phố và đi tỉnh.",
+    "active": true,
+    "available_today": true,
+    "open_time": "06:00",
+    "close_time": "21:00",
+    "images": [],
+    "booked": [],
+    "blocked": []
+  },
+  {
+    "id": 2,
+    "name": "Mazda CX-5 2021",
+    "brand": "Mazda",
+    "seats": 5,
+    "transmission": "Số tự động",
+    "fuel": "Xăng",
+    "price_per_day": 1100000,
+    "description": "SUV 5 chỗ êm ái, nhiều tiện nghi, phù hợp gia đình đi xa.",
+    "active": true,
+    "available_today": true,
+    "open_time": "06:00",
+    "close_time": "21:00",
+    "images": [],
+    "booked": [],
+    "blocked": []
+  },
+  {
+    "id": 3,
+    "name": "Kia Carnival 2022",
+    "brand": "Kia",
+    "seats": 7,
+    "transmission": "Số tự động",
+    "fuel": "Dầu",
+    "price_per_day": 1500000,
+    "description": "Xe 7 chỗ rộng rãi cho nhóm đông người, cốp lớn.",
+    "active": true,
+    "available_today": true,
+    "open_time": "06:00",
+    "close_time": "21:00",
+    "images": [],
+    "booked": [],
+    "blocked": []
+  }
+]

@@ -55,8 +55,32 @@ function showLogin(note = '') {
 $('#logout').onclick = (e) => { e.preventDefault(); sessionStorage.removeItem('adminToken'); showLogin(); };
 
 // ---------- khung chính ----------
+function showDemoNotice() {
+  $('#logout').hidden = true;
+  app.innerHTML = `
+    <section class="panel" style="margin-top:24px">
+      <h1>Quản trị cần máy chủ</h1>
+      <p>Bản demo tĩnh trên Vercel chỉ dùng để xem giao diện và thông tin xe. Đăng nhập, đặt xe và lưu dữ liệu cần chạy máy chủ ứng dụng.</p>
+      <a class="btn" href="/">Về trang khách</a>
+    </section>`;
+}
+
 async function start() {
-  if (!sessionStorage.getItem('adminToken')) return showLogin();
+  const token = sessionStorage.getItem('adminToken');
+  try { await api('/api/admin/cars'); }
+  catch (e) {
+    if (e.status === 404) return showDemoNotice();
+    if (e.status === 401) {
+      if (token) {
+        sessionStorage.removeItem('adminToken');
+        return showLogin('Phiên đăng nhập đã hết hạn');
+      }
+      return showLogin();
+    }
+    app.innerHTML = `<div class="msg err">${esc(e.message)}</div>`;
+    return;
+  }
+  if (!token) return showLogin();
   $('#logout').hidden = false;
   app.innerHTML = `
     <div class="tabs">
