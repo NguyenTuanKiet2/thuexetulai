@@ -48,7 +48,7 @@ app.get('/api/cars', (req, res) => res.json(q.listCars()));
 app.get('/api/cars/:id', (req, res) => {
   const car = q.getCar(Number(req.params.id));
   if (!car || !car.active) return res.status(404).json({ error: 'Không tìm thấy xe' });
-  res.json({ ...car, booked: q.bookedRanges(car.id) });
+  res.json({ ...car, booked: q.bookedRanges(car.id), blocked: q.blockedRanges(car.id) });
 });
 
 app.post('/api/cars/:id/bookings', (req, res) => {
@@ -62,6 +62,15 @@ admin.use(requireAdmin);
 admin.get('/cars', (req, res) => res.json(q.listCars({ includeInactive: true })));
 admin.post('/cars', (req, res) => res.status(201).json(q.createCar(req.body)));
 admin.put('/cars/:id', (req, res) => res.json(q.updateCar(Number(req.params.id), req.body)));
+admin.put('/cars/:id/hours', (req, res) =>
+  res.json(q.updateCarHours(Number(req.params.id), req.body.open_time, req.body.close_time)));
+admin.get('/cars/:id/blocks', (req, res) => res.json(q.listBlocks(Number(req.params.id))));
+admin.post('/cars/:id/blocks', (req, res) =>
+  res.status(201).json(q.createBlock(Number(req.params.id), req.body)));
+admin.delete('/blocks/:id', (req, res) => {
+  q.deleteBlock(Number(req.params.id));
+  res.json({ ok: true });
+});
 admin.delete('/cars/:id', (req, res) => {
   q.deleteCar(Number(req.params.id)).forEach(removeFile);
   res.json({ ok: true });

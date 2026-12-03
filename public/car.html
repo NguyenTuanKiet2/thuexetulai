@@ -8,14 +8,14 @@
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <a class="brand" href="/">Thuê xe <span>tự lái</span></a>
-  <nav><a href="/">Tất cả xe</a><a href="/admin.html">Quản trị</a></nav>
+  <a class="brand" href="/" aria-label="Thuê xe Chí Tâm"><img class="brand-logo" src="/logo.png" alt="Thuê xe Chí Tâm"></a>
+  <nav><a href="/">Tất cả xe</a><a href="/contact.html">Liên hệ</a><a href="/admin.html">Quản trị</a></nav>
 </div></header>
 <main class="wrap" id="app"><p class="lead" style="margin-top:28px">Đang tải…</p></main>
 <script src="/common.js"></script>
 <script>
 const id = new URLSearchParams(location.search).get('id');
-let car, booked = new Set(), start = null, end = null, view = new Date();
+let car, booked = [], blocked = [], start = null, end = null, startTime = '', endTime = '', rangePending = false, view = new Date();
 view.setDate(1);
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -23,15 +23,24 @@ const iso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate(
 const parse = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 const today = iso(new Date());
 const nextDay = (s) => { const d = parse(s); d.setDate(d.getDate() + 1); return iso(d); };
-const eachDay = (a, b, fn) => { for (let d = a; d <= b; d = nextDay(d)) fn(d); };
 const nights = (a, b) => Math.round((parse(b) - parse(a)) / 864e5) + 1;
+const timeOptions = (first, last, selected) => {
+  let html = '';
+  for (let h = first; h <= last; h++) {
+    const time = `${pad(h)}:00`;
+    html += `<option value="${time}" ${time === selected ? 'selected' : ''}>${time}</option>`;
+  }
+  return html;
+};
 
 async function load() {
   try { car = await api('/api/cars/' + encodeURIComponent(id)); }
   catch (e) { $('#app').innerHTML = `<div class="msg err" style="margin-top:28px">${esc(e.message)} <a href="/">Về trang chủ</a></div>`; return; }
   document.title = car.name + ' - Thuê Xe Tự Lái';
-  booked = new Set();
-  car.booked.forEach((r) => eachDay(r.start, r.end, (d) => booked.add(d)));
+  booked = car.booked;
+  blocked = car.blocked;
+  if (!startTime) startTime = car.open_time;
+  if (!endTime) endTime = car.close_time;
   if (!$('#cal')) renderPage();
   renderCal();
 }
@@ -56,7 +65,12 @@ function renderPage() {
       <div class="panel" id="cal"></div>
       <form class="panel" id="form" style="margin-top:16px" novalidate>
         <h2>Đặt xe</h2>
-        <div class="summary" id="summary">Chọn ngày nhận xe và ngày trả xe trên lịch.</div>
+        <div class="summary" id="summary">Chọn ngày và giờ nhận/trả xe. Khung giờ hoạt động: ${esc(car.open_time)}–${esc(car.close_time)}.</div>
+        <div class="fields">
+          <div class="field"><label for="pickupTime">Giờ nhận xe</label><select id="pickupTime">${timeOptions(Number(car.open_time.slice(0, 2)), Number(car.close_time.slice(0, 2)) - 1, startTime)}</select></div>
+          <div class="field"><label for="returnTime">Giờ trả xe</label><select id="returnTime">${timeOptions(Number(car.open_time.slice(0, 2)), Number(car.close_time.slice(0, 2)), endTime)}</select></div>
+        </div>
+        <p class="lead">Chọn giờ theo từng tiếng; giá thuê vẫn tính theo ngày.</p>
         <div class="field"><label for="name">Họ tên</label><input id="name" autocomplete="name" required></div>
         <div class="field"><label for="phone">Số điện thoại</label><input id="phone" type="tel" autocomplete="tel" required></div>
         <div class="field"><label for="note">Ghi chú (không bắt buộc)</label><textarea id="note"></textarea></div>
@@ -67,6 +81,8 @@ function renderPage() {
   </div>`;
   document.addEventListener('click', onThumb);
   $('#form').addEventListener('submit', submit);
+  $('#pickupTime').onchange = (e) => { startTime = e.target.value; updateSummary(); };
+  $('#returnTime').onchange = (e) => { endTime = e.target.value; updateSummary(); };
 }
 
 function onThumb(e) {
@@ -85,11 +101,12 @@ function monthHTML(y, m) {
   for (let d = 1; d <= total; d++) {
     const s = `${y}-${pad(m + 1)}-${pad(d)}`;
     const cls = [];
-    if (booked.has(s)) cls.push('booked');
+    const hasSchedule = [...booked, ...blocked].some((r) => r.start <= s && r.end >= s);
+    if (hasSchedule) cls.push('partial');
     if (s === start || s === end) cls.push('sel');
     else if (start && end && s > start && s < end) cls.push('inrange');
-    const off = s < today || booked.has(s);
-    cells += `<button type="button" data-d="${s}" class="${cls.join(' ')}" ${off ? 'disabled' : ''}>${d}</button>`;
+    const off = s < today;
+    cells += `<button type="button" data-d="${s}" class="${cls.join(' ')}" ${off ? 'disabled' : ''} title="${hasSchedule ? 'Có lịch bận; hãy chọn giờ còn trống' : ''}">${d}</button>`;
   }
   return `<div class="month"><h4>Tháng ${m + 1}/${y}</h4><div class="cal-grid">${cells}</div></div>`;
 }
@@ -100,7 +117,7 @@ function renderCal() {
   $('#cal').innerHTML = `
     <div class="cal-head"><button type="button" id="prev" aria-label="Tháng trước">‹</button><h2 style="margin:0">Lịch xe</h2><button type="button" id="next" aria-label="Tháng sau">›</button></div>
     <div class="months">${monthHTML(y, m)}${monthHTML(n.getFullYear(), n.getMonth())}</div>
-    <div class="legend"><span><i style="background:var(--booked)"></i>Đã có người đặt</span><span><i style="background:var(--accent)"></i>Ngày bạn chọn</span></div>`;
+    <div class="legend"><span><i style="background:var(--warn)"></i>Có lịch bận (vẫn có thể chọn giờ trống)</span><span><i style="background:var(--accent)"></i>Ngày bạn chọn</span></div>`;
   const thisMonth = new Date(); thisMonth.setDate(1); thisMonth.setHours(0, 0, 0, 0);
   $('#prev').disabled = view <= thisMonth;
   $('#prev').onclick = () => { view = new Date(y, m - 1, 1); renderCal(); };
@@ -111,27 +128,38 @@ function renderCal() {
 
 function pick(d) {
   $('#result').innerHTML = '';
-  if (!start || end) { start = d; end = null; }
-  else if (d < start) { start = d; }
-  else {
-    let clash = false;
-    eachDay(start, d, (x) => { if (booked.has(x)) clash = true; });
-    if (clash) { start = d; end = null; $('#result').innerHTML = '<div class="msg err">Khoảng ngày này có ngày đã được đặt. Vui lòng chọn lại.</div>'; }
-    else end = d;
-  }
+  if (!start || !rangePending) { start = d; end = d; rangePending = true; }
+  else if (d === start) { rangePending = false; }
+  else if (d < start) { start = d; end = d; rangePending = true; }
+  else { end = d; rangePending = false; }
   renderCal();
+}
+
+function selectedIntervalAvailable() {
+  if (!start || !end) return false;
+  const startStamp = `${start} ${startTime}`, endStamp = `${end} ${endTime}`;
+  if (endStamp <= startStamp) return false;
+  if (startTime < car.open_time || startTime >= car.close_time ||
+      endTime < car.open_time || endTime > car.close_time) return false;
+  const now = new Date();
+  const currentTime = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  if (start === today && startTime <= currentTime) return false;
+  return ![...booked, ...blocked].some((r) =>
+    startStamp < `${r.end} ${r.end_time}` && endStamp > `${r.start} ${r.start_time}`);
 }
 
 function updateSummary() {
   const s = $('#summary'), btn = $('#submit');
   if (start && end) {
     const n = nights(start, end);
-    s.innerHTML = `Nhận xe <b>${fmtDate(start)}</b> · Trả xe <b>${fmtDate(end)}</b><br>${n} ngày × ${money(car.price_per_day)} = <b>${money(n * car.price_per_day)}</b>`;
-    btn.disabled = false;
-  } else if (start) {
-    s.innerHTML = `Nhận xe <b>${fmtDate(start)}</b>. Bấm thêm một ngày để chọn ngày trả (bấm lại cùng ngày nếu thuê 1 ngày).`;
+    s.innerHTML = `Nhận xe <b>${fmtDate(start)} lúc ${startTime}</b> · Trả xe <b>${fmtDate(end)} lúc ${endTime}</b><br>${n} ngày × ${money(car.price_per_day)} = <b>${money(n * car.price_per_day)}</b>`;
+    btn.disabled = !selectedIntervalAvailable();
+    if (btn.disabled) $('#result').innerHTML = '<div class="msg err">Khung giờ này đã bận, không hợp lệ hoặc đã qua. Hãy chọn khoảng giờ khác.</div>';
+    else $('#result').innerHTML = '';
+  } else {
+    s.textContent = `Chọn ngày và giờ nhận/trả xe trong khung ${car.open_time}–${car.close_time}.`;
     btn.disabled = true;
-  } else { s.textContent = 'Chọn ngày nhận xe và ngày trả xe trên lịch.'; btn.disabled = true; }
+  }
 }
 
 async function submit(e) {
@@ -142,14 +170,14 @@ async function submit(e) {
   try {
     const r = await api(`/api/cars/${car.id}/bookings`, { method: 'POST', body: {
       customer_name: $('#name').value, phone: $('#phone').value, note: $('#note').value,
-      start_date: start, end_date: end } });
+      start_date: start, start_time: startTime, end_date: end, end_time: endTime } });
     $('#result').innerHTML = `<div class="msg good">Đã gửi yêu cầu đặt xe (mã đơn #${r.id}, ${r.days} ngày, ${money(r.total_price)}). Chúng tôi sẽ gọi xác nhận qua số điện thoại bạn để lại.</div>`;
-    start = end = null;
+    start = end = null; rangePending = false; startTime = car.open_time; endTime = car.close_time;
     $('#form').reset();
     await load();
   } catch (err) {
     $('#result').innerHTML = `<div class="msg err">${esc(err.message)}</div>`;
-    if (err.status === 409) { start = end = null; await load(); }
+    if (err.status === 409) { start = end = null; rangePending = false; await load(); }
     else btn.disabled = false;
   }
 }

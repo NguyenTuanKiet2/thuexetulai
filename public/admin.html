@@ -8,14 +8,14 @@
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <a class="brand" href="/">Thuê xe <span>tự lái</span> · Quản trị</a>
+  <a class="brand" href="/" aria-label="Thuê xe Chí Tâm"><img class="brand-logo" src="/logo.png" alt="Thuê xe Chí Tâm"><span class="brand-label">Quản trị</span></a>
   <nav><a href="/">Xem trang khách</a><a href="#" id="logout" hidden>Đăng xuất</a></nav>
 </div></header>
 <main class="wrap" id="app"></main>
 <script src="/common.js"></script>
 <script>
 const app = $('#app');
-let tab = 'cars', cars = [], bookings = [], editing = null; // editing: null | {} (xe mới) | xe đang sửa
+let tab = 'cars', cars = [], bookings = [], blocks = [], editing = null, scheduleCarId = '', scheduleDate = ''; // editing: null | {} (xe mới) | xe đang sửa
 
 const STATUS = { pending: ['Chờ xác nhận', 'busy'], confirmed: ['Đã xác nhận', 'ok'], cancelled: ['Đã hủy', 'bad'] };
 
@@ -62,6 +62,7 @@ async function start() {
     <div class="tabs">
       <button data-tab="cars">Quản lý xe</button>
       <button data-tab="bookings">Đơn đặt xe</button>
+      <button data-tab="schedule">Lịch xe</button>
     </div>
     <div id="flash"></div>
     <div id="content"></div>`;
@@ -72,7 +73,9 @@ async function start() {
 function render() {
   document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
   flash('');
-  tab === 'cars' ? renderCars() : renderBookings();
+  if (tab === 'cars') renderCars();
+  else if (tab === 'bookings') renderBookings();
+  else renderSchedule();
 }
 
 // ---------- xe ----------
@@ -187,6 +190,123 @@ async function shrink(file, max = 1600) {
   return cv.toDataURL('image/jpeg', 0.85);
 }
 
+function dateToday() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function renderSchedule() {
+  const el = $('#content');
+  if (!cars.length) { el.innerHTML = '<p class="lead">Thêm xe trước khi quản lý lịch.</p>'; return; }
+  if (!scheduleCarId || !cars.some((c) => c.id === Number(scheduleCarId))) scheduleCarId = String(cars[0].id);
+  if (!scheduleDate) scheduleDate = dateToday();
+  const car = cars.find((c) => c.id === Number(scheduleCarId));
+  el.innerHTML = `
+    <h2>Lịch xe</h2>
+    <div class="panel">
+      <div class="fields">
+        <div class="field"><label for="scheduleCar">Xe</label><select id="scheduleCar">${cars.map((c) => `<option value="${c.id}" ${c.id === car.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
+        <div class="field"><label for="scheduleDate">Ngày xem</label><input id="scheduleDate" type="date" value="${scheduleDate}"></div>
+      </div>
+      <form class="fields" id="hoursForm">
+        <div class="field"><label for="openTime">Mở cửa</label><input id="openTime" type="time" step="3600" value="${car.open_time}" required></div>
+        <div class="field"><label for="closeTime">Đóng cửa</label><input id="closeTime" type="time" step="3600" value="${car.close_time}" required></div>
+        <div class="field" style="align-self:end"><button class="btn" type="submit">Lưu giờ hoạt động</button></div>
+      </form>
+    </div>
+    <div class="panel" style="margin-top:16px">
+      <h2>Chặn thời gian (bảo dưỡng / không nhận khách)</h2>
+      <form class="fields" id="blockForm">
+        <div class="field"><label for="blockStartDate">Từ ngày</label><input id="blockStartDate" type="date" value="${scheduleDate}" required></div>
+        <div class="field"><label for="blockStartTime">Từ giờ</label><input id="blockStartTime" type="time" step="3600" value="${car.open_time}" required></div>
+        <div class="field"><label for="blockEndDate">Đến ngày</label><input id="blockEndDate" type="date" value="${scheduleDate}" required></div>
+        <div class="field"><label for="blockEndTime">Đến giờ</label><input id="blockEndTime" type="time" step="3600" value="${car.close_time}" required></div>
+        <div class="field"><label for="blockReason">Lý do</label><input id="blockReason" maxlength="200" required></div>
+        <div class="field" style="align-self:end"><button class="btn" type="submit">Chặn khoảng giờ</button></div>
+      </form>
+    </div>
+    <div id="scheduleView" style="margin-top:16px"></div>
+    <div id="blocksView" style="margin-top:16px"></div>`;
+
+  $('#scheduleCar').onchange = (e) => { scheduleCarId = e.target.value; blocks = []; renderSchedule(); };
+  $('#scheduleDate').onchange = (e) => { scheduleDate = e.target.value; renderScheduleView(car); };
+  $('#hoursForm').onsubmit = (e) => {
+    e.preventDefault();
+    run(async () => {
+      await api(`/api/admin/cars/${car.id}/hours`, { method: 'PUT', body: {
+        open_time: $('#openTime').value, close_time: $('#closeTime').value,
+      } });
+      cars = await api('/api/admin/cars');
+      renderSchedule();
+      flash('Đã lưu giờ hoạt động');
+    });
+  };
+  $('#blockForm').onsubmit = (e) => {
+    e.preventDefault();
+    run(async () => {
+      await api(`/api/admin/cars/${car.id}/blocks`, { method: 'POST', body: {
+        start_date: $('#blockStartDate').value, start_time: $('#blockStartTime').value,
+        end_date: $('#blockEndDate').value, end_time: $('#blockEndTime').value,
+        reason: $('#blockReason').value,
+      } });
+      blocks = await api(`/api/admin/cars/${car.id}/blocks`);
+      renderScheduleView(car);
+      flash('Đã chặn khoảng thời gian');
+    });
+  };
+  run(async () => {
+    const result = await api(`/api/admin/cars/${car.id}/blocks`);
+    if (Number(scheduleCarId) !== car.id) return;
+    blocks = result;
+    renderScheduleView(car);
+  });
+}
+
+function renderScheduleView(car) {
+  const events = [
+    ...bookings.filter((b) => b.car_id === car.id && b.status !== 'cancelled').map((b) => ({
+      start: `${b.start_date} ${b.start_time}`, end: `${b.end_date} ${b.end_time}`,
+      kind: 'booking', description: `Đơn #${b.id} · ${esc(b.customer_name)}`,
+    })),
+    ...blocks.map((b) => ({
+      start: `${b.start_date} ${b.start_time}`, end: `${b.end_date} ${b.end_time}`,
+      kind: 'block', description: `Đã chặn · ${esc(b.reason)}`,
+    })),
+  ];
+  const rows = [];
+  for (let hour = Number(car.open_time.slice(0, 2)); hour < Number(car.close_time.slice(0, 2)); hour++) {
+    const from = `${scheduleDate} ${String(hour).padStart(2, '0')}:00`;
+    const to = `${scheduleDate} ${String(hour + 1).padStart(2, '0')}:00`;
+    const event = events.find((x) => from < x.end && to > x.start);
+    rows.push(`<tr><td>${from.slice(-5)}–${to.slice(-5)}</td><td>${event
+      ? `<span class="badge ${event.kind === 'booking' ? 'busy' : 'bad'}">${event.kind === 'booking' ? 'Đã đặt' : 'Đã chặn'}</span> ${event.description}`
+      : '<span class="badge ok">Trống</span>'}</td></tr>`);
+  }
+  $('#scheduleView').innerHTML = `
+    <h2>Lịch ngày ${fmtDate(scheduleDate)} · ${esc(car.name)}</h2>
+    <div class="table-wrap"><table><thead><tr><th>Khung giờ</th><th>Tình trạng</th></tr></thead>
+      <tbody>${rows.join('') || '<tr><td colspan="2">Xe không hoạt động trong ngày này.</td></tr>'}</tbody>
+    </table></div>`;
+  $('#blocksView').innerHTML = `
+    <h2>Các khoảng đã chặn (${blocks.length})</h2>
+    <div class="table-wrap"><table><thead><tr><th>Thời gian</th><th>Lý do</th><th></th></tr></thead>
+      <tbody>${blocks.map((b) => `<tr>
+        <td>${fmtDate(b.start_date)} ${b.start_time} → ${fmtDate(b.end_date)} ${b.end_time}</td>
+        <td>${esc(b.reason)}</td>
+        <td><button class="btn sm ghost" data-unblock="${b.id}">Mở lịch</button></td>
+      </tr>`).join('') || '<tr><td colspan="3">Chưa có khoảng nào bị chặn.</td></tr>'}</tbody>
+    </table></div>`;
+  $('#blocksView').onclick = (e) => {
+    const button = e.target.closest('[data-unblock]');
+    if (button && confirm('Mở lại khoảng thời gian này?')) run(async () => {
+      await api('/api/admin/blocks/' + button.dataset.unblock, { method: 'DELETE' });
+      blocks = await api(`/api/admin/cars/${car.id}/blocks`);
+      renderScheduleView(car);
+      flash('Đã mở lại lịch');
+    });
+  };
+}
+
 // ---------- đơn đặt ----------
 function renderBookings() {
   const el = $('#content');
@@ -199,7 +319,7 @@ function renderBookings() {
         <td>#${b.id}<br><small class="lead">${esc(b.created_at)}</small></td>
         <td>${esc(b.car_name)}</td>
         <td><b>${esc(b.customer_name)}</b><br>${esc(b.phone)}${b.note ? `<br><small>${esc(b.note)}</small>` : ''}</td>
-        <td>${fmtDate(b.start_date)} → ${fmtDate(b.end_date)}</td>
+        <td>${fmtDate(b.start_date)} ${b.start_time} → ${fmtDate(b.end_date)} ${b.end_time}</td>
         <td>${money(b.total_price)}</td>
         <td><span class="badge ${STATUS[b.status][1]}">${STATUS[b.status][0]}</span></td>
         <td><div class="actions">
