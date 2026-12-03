@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Thuê Xe Tự Lái</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/">Thuê xe <span>tự lái</span></a>
+  <nav><a href="/admin.html">Quản trị</a></nav>
+</div></header>
+<main class="wrap">
+  <h1>Chọn xe, chọn ngày, đặt ngay</h1>
+  <p class="lead">Xem lịch trống của từng xe và đặt online. Chúng tôi sẽ gọi xác nhận trong thời gian sớm nhất.</p>
+  <div id="list" class="grid"><p class="lead">Đang tải danh sách xe…</p></div>
+</main>
+<script src="/common.js"></script>
+<script>
+(async () => {
+  const list = $('#list');
+  try {
+    const cars = await api('/api/cars');
+    if (!cars.length) { list.innerHTML = '<p class="lead">Chưa có xe nào. Vào trang Quản trị để thêm xe.</p>'; return; }
+    list.innerHTML = cars.map((c) => `
+      <a class="card" href="/car.html?id=${c.id}">
+        <div class="pic">${c.cover ? `<img src="${imgUrl(c.cover)}" alt="${esc(c.name)}" loading="lazy">` : 'Chưa có ảnh'}</div>
+        <div class="body">
+          <div class="row"><h3>${esc(c.name)}</h3>
+            <span class="badge ${c.available_today ? 'ok' : 'busy'}">${c.available_today ? 'Trống hôm nay' : 'Đang có khách'}</span></div>
+          <div class="chips"><span class="chip">${c.seats} chỗ</span><span class="chip">${esc(c.transmission)}</span><span class="chip">${esc(c.fuel)}</span></div>
+          <div class="price">${money(c.price_per_day)} <small>/ ngày</small></div>
+        </div>
+      </a>`).join('');
+  } catch (e) { list.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chi tiết xe - Thuê Xe Tự Lái</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/">Thuê xe <span>tự lái</span></a>
+  <nav><a href="/">Tất cả xe</a><a href="/admin.html">Quản trị</a></nav>
+</div></header>
+<main class="wrap" id="app"><p class="lead" style="margin-top:28px">Đang tải…</p></main>
+<script src="/common.js"></script>
+<script>
+const id = new URLSearchParams(location.search).get('id');
+let car, booked = new Set(), start = null, end = null, view = new Date();
+view.setDate(1);
+
+const pad = (n) => String(n).padStart(2, '0');
+const iso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const parse = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const today = iso(new Date());
+const nextDay = (s) => { const d = parse(s); d.setDate(d.getDate() + 1); return iso(d); };
+const eachDay = (a, b, fn) => { for (let d = a; d <= b; d = nextDay(d)) fn(d); };
+const nights = (a, b) => Math.round((parse(b) - parse(a)) / 864e5) + 1;
+
+async function load() {
+  try { car = await api('/api/cars/' + encodeURIComponent(id)); }
+  catch (e) { $('#app').innerHTML = `<div class="msg err" style="margin-top:28px">${esc(e.message)} <a href="/">Về trang chủ</a></div>`; return; }
+  document.title = car.name + ' - Thuê Xe Tự Lái';
+  booked = new Set();
+  car.booked.forEach((r) => eachDay(r.start, r.end, (d) => booked.add(d)));
+  if (!$('#cal')) renderPage();
+  renderCal();
+}
+
+function renderPage() {
+  const imgs = car.images;
+  $('#app').innerHTML = `
+  <div class="detail">
+    <section class="gallery">
+      <div class="main" id="mainPic">${imgs.length ? `<img src="${imgUrl(imgs[0].filename)}" alt="${esc(car.name)}">` : 'Chưa có ảnh'}</div>
+      ${imgs.length > 1 ? `<div class="thumbs">${imgs.map((im, i) => `<button type="button" class="${i ? '' : 'on'}" data-img="${esc(im.filename)}" aria-label="Ảnh ${i + 1}"><img src="${imgUrl(im.filename)}" alt=""></button>`).join('')}</div>` : ''}
+      <h1>${esc(car.name)}</h1>
+      <div class="price">${money(car.price_per_day)} <small>/ ngày</small></div>
+      <div class="specs">
+        <div><b>${car.seats}</b><span>chỗ ngồi</span></div>
+        <div><b>${esc(car.transmission)}</b><span>hộp số</span></div>
+        <div><b>${esc(car.fuel)}</b><span>nhiên liệu</span></div>
+      </div>
+      <p>${esc(car.description).replace(/\n/g, '<br>')}</p>
+    </section>
+    <section>
+      <div class="panel" id="cal"></div>
+      <form class="panel" id="form" style="margin-top:16px" novalidate>
+        <h2>Đặt xe</h2>
+        <div class="summary" id="summary">Chọn ngày nhận xe và ngày trả xe trên lịch.</div>
+        <div class="field"><label for="name">Họ tên</label><input id="name" autocomplete="name" required></div>
+        <div class="field"><label for="phone">Số điện thoại</label><input id="phone" type="tel" autocomplete="tel" required></div>
+        <div class="field"><label for="note">Ghi chú (không bắt buộc)</label><textarea id="note"></textarea></div>
+        <div id="result"></div>
+        <button class="btn" id="submit" type="submit" disabled>Gửi yêu cầu đặt xe</button>
+      </form>
+    </section>
+  </div>`;
+  document.addEventListener('click', onThumb);
+  $('#form').addEventListener('submit', submit);
+}
+
+function onThumb(e) {
+  const b = e.target.closest('.thumbs button');
+  if (!b) return;
+  $('#mainPic').innerHTML = `<img src="${imgUrl(b.dataset.img)}" alt="${esc(car.name)}">`;
+  document.querySelectorAll('.thumbs button').forEach((x) => x.classList.toggle('on', x === b));
+}
+
+function monthHTML(y, m) {
+  const first = new Date(y, m, 1);
+  const lead = (first.getDay() + 6) % 7; // thứ 2 là cột đầu
+  const total = new Date(y, m + 1, 0).getDate();
+  let cells = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map((d) => `<div class="dow">${d}</div>`).join('');
+  cells += '<span class="blank"></span>'.repeat(lead);
+  for (let d = 1; d <= total; d++) {
+    const s = `${y}-${pad(m + 1)}-${pad(d)}`;
+    const cls = [];
+    if (booked.has(s)) cls.push('booked');
+    if (s === start || s === end) cls.push('sel');
+    else if (start && end && s > start && s < end) cls.push('inrange');
+    const off = s < today || booked.has(s);
+    cells += `<button type="button" data-d="${s}" class="${cls.join(' ')}" ${off ? 'disabled' : ''}>${d}</button>`;
+  }
+  return `<div class="month"><h4>Tháng ${m + 1}/${y}</h4><div class="cal-grid">${cells}</div></div>`;
+}
+
+function renderCal() {
+  const y = view.getFullYear(), m = view.getMonth();
+  const n = new Date(y, m + 1, 1);
+  $('#cal').innerHTML = `
+    <div class="cal-head"><button type="button" id="prev" aria-label="Tháng trước">‹</button><h2 style="margin:0">Lịch xe</h2><button type="button" id="next" aria-label="Tháng sau">›</button></div>
+    <div class="months">${monthHTML(y, m)}${monthHTML(n.getFullYear(), n.getMonth())}</div>
+    <div class="legend"><span><i style="background:var(--booked)"></i>Đã có người đặt</span><span><i style="background:var(--accent)"></i>Ngày bạn chọn</span></div>`;
+  const thisMonth = new Date(); thisMonth.setDate(1); thisMonth.setHours(0, 0, 0, 0);
+  $('#prev').disabled = view <= thisMonth;
+  $('#prev').onclick = () => { view = new Date(y, m - 1, 1); renderCal(); };
+  $('#next').onclick = () => { view = new Date(y, m + 1, 1); renderCal(); };
+  $('#cal').onclick = (e) => { const b = e.target.closest('button[data-d]'); if (b) pick(b.dataset.d); };
+  updateSummary();
+}
+
+function pick(d) {
+  $('#result').innerHTML = '';
+  if (!start || end) { start = d; end = null; }
+  else if (d < start) { start = d; }
+  else {
+    let clash = false;
+    eachDay(start, d, (x) => { if (booked.has(x)) clash = true; });
+    if (clash) { start = d; end = null; $('#result').innerHTML = '<div class="msg err">Khoảng ngày này có ngày đã được đặt. Vui lòng chọn lại.</div>'; }
+    else end = d;
+  }
+  renderCal();
+}
+
+function updateSummary() {
+  const s = $('#summary'), btn = $('#submit');
+  if (start && end) {
+    const n = nights(start, end);
+    s.innerHTML = `Nhận xe <b>${fmtDate(start)}</b> · Trả xe <b>${fmtDate(end)}</b><br>${n} ngày × ${money(car.price_per_day)} = <b>${money(n * car.price_per_day)}</b>`;
+    btn.disabled = false;
+  } else if (start) {
+    s.innerHTML = `Nhận xe <b>${fmtDate(start)}</b>. Bấm thêm một ngày để chọn ngày trả (bấm lại cùng ngày nếu thuê 1 ngày).`;
+    btn.disabled = true;
+  } else { s.textContent = 'Chọn ngày nhận xe và ngày trả xe trên lịch.'; btn.disabled = true; }
+}
+
+async function submit(e) {
+  e.preventDefault();
+  const btn = $('#submit');
+  btn.disabled = true;
+  $('#result').innerHTML = '';
+  try {
+    const r = await api(`/api/cars/${car.id}/bookings`, { method: 'POST', body: {
+      customer_name: $('#name').value, phone: $('#phone').value, note: $('#note').value,
+      start_date: start, end_date: end } });
+    $('#result').innerHTML = `<div class="msg good">Đã gửi yêu cầu đặt xe (mã đơn #${r.id}, ${r.days} ngày, ${money(r.total_price)}). Chúng tôi sẽ gọi xác nhận qua số điện thoại bạn để lại.</div>`;
+    start = end = null;
+    $('#form').reset();
+    await load();
+  } catch (err) {
+    $('#result').innerHTML = `<div class="msg err">${esc(err.message)}</div>`;
+    if (err.status === 409) { start = end = null; await load(); }
+    else btn.disabled = false;
+  }
+}
+load();
+</script>
+</body>
+</html>

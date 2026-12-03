@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Quản trị - Thuê Xe Tự Lái</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/">Thuê xe <span>tự lái</span> · Quản trị</a>
+  <nav><a href="/">Xem trang khách</a><a href="#" id="logout" hidden>Đăng xuất</a></nav>
+</div></header>
+<main class="wrap" id="app"></main>
+<script src="/common.js"></script>
+<script>
+const app = $('#app');
+let tab = 'cars', cars = [], bookings = [], editing = null; // editing: null | {} (xe mới) | xe đang sửa
+
+const STATUS = { pending: ['Chờ xác nhận', 'busy'], confirmed: ['Đã xác nhận', 'ok'], cancelled: ['Đã hủy', 'bad'] };
+
+function flash(msg, kind = 'good') {
+  const el = $('#flash');
+  if (!el) return;
+  el.innerHTML = msg ? `<div class="msg ${kind === 'good' ? 'good' : 'err'}">${esc(msg)}</div>` : '';
+}
+async function run(fn) {
+  try { await fn(); }
+  catch (e) {
+    if (e.status === 401) { sessionStorage.removeItem('adminToken'); return showLogin('Phiên đăng nhập đã hết hạn'); }
+    flash(e.message, 'err');
+  }
+}
+
+// ---------- đăng nhập ----------
+function showLogin(note = '') {
+  $('#logout').hidden = true;
+  app.innerHTML = `
+    <form class="panel center" id="login">
+      <h2>Đăng nhập quản trị</h2>
+      ${note ? `<div class="msg err">${esc(note)}</div>` : ''}
+      <div class="field"><label for="pw">Mật khẩu</label><input id="pw" type="password" autocomplete="current-password" required autofocus></div>
+      <div id="loginErr"></div>
+      <button class="btn" type="submit">Đăng nhập</button>
+    </form>`;
+  $('#login').onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const r = await api('/api/admin/login', { method: 'POST', body: { password: $('#pw').value } });
+      sessionStorage.setItem('adminToken', r.token);
+      start();
+    } catch (err) { $('#loginErr').innerHTML = `<div class="msg err">${esc(err.message)}</div>`; }
+  };
+}
+$('#logout').onclick = (e) => { e.preventDefault(); sessionStorage.removeItem('adminToken'); showLogin(); };
+
+// ---------- khung chính ----------
+async function start() {
+  if (!sessionStorage.getItem('adminToken')) return showLogin();
+  $('#logout').hidden = false;
+  app.innerHTML = `
+    <div class="tabs">
+      <button data-tab="cars">Quản lý xe</button>
+      <button data-tab="bookings">Đơn đặt xe</button>
+    </div>
+    <div id="flash"></div>
+    <div id="content"></div>`;
+  app.querySelector('.tabs').onclick = (e) => { const b = e.target.closest('button'); if (b) { tab = b.dataset.tab; editing = null; render(); } };
+  await run(async () => { cars = await api('/api/admin/cars'); bookings = await api('/api/admin/bookings'); render(); });
+}
+
+function render() {
+  document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
+  flash('');
+  tab === 'cars' ? renderCars() : renderBookings();
+}
+
+// ---------- xe ----------
+function renderCars() {
+  const el = $('#content');
+  if (editing) return renderCarForm(el);
+  el.innerHTML = `
+    <div class="row" style="margin-bottom:12px"><h2 style="margin:0">Danh sách xe (${cars.length})</h2><button class="btn" id="add">+ Thêm xe</button></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Ảnh</th><th>Tên xe</th><th>Thông số</th><th>Giá / ngày</th><th>Hiển thị</th><th></th></tr></thead>
+      <tbody>${cars.map((c) => `<tr>
+        <td>${c.cover ? `<img class="thumb" src="${imgUrl(c.cover)}" alt="">` : '<div class="thumb"></div>'}</td>
+        <td><b>${esc(c.name)}</b><br><span class="chip">${c.images.length} ảnh</span></td>
+        <td>${c.seats} chỗ · ${esc(c.transmission)} · ${esc(c.fuel)}</td>
+        <td>${money(c.price_per_day)}</td>
+        <td><span class="badge ${c.active ? 'ok' : 'bad'}">${c.active ? 'Đang hiện' : 'Đã ẩn'}</span></td>
+        <td><div class="actions"><button class="btn sm ghost" data-edit="${c.id}">Sửa</button><button class="btn sm danger" data-del="${c.id}">Xóa</button></div></td>
+      </tr>`).join('') || '<tr><td colspan="6">Chưa có xe nào.</td></tr>'}</tbody>
+    </table></div>`;
+  $('#add').onclick = () => { editing = {}; renderCars(); };
+  el.onclick = (e) => {
+    const ed = e.target.closest('[data-edit]'), del = e.target.closest('[data-del]');
+    if (ed) { editing = cars.find((c) => c.id === +ed.dataset.edit); renderCars(); }
+    if (del && confirm('Xóa xe này cùng toàn bộ ảnh và đơn đặt của xe? Không thể hoàn tác.')) {
+      run(async () => { await api('/api/admin/cars/' + del.dataset.del, { method: 'DELETE' }); await reload(); flash('Đã xóa xe'); });
+    }
+  };
+}
+
+async function reload() { cars = await api('/api/admin/cars'); bookings = await api('/api/admin/bookings'); render(); }
+
+function opt(list, cur) {
+  const all = list.includes(cur) || !cur ? list : [...list, cur];
+  return all.map((v) => `<option ${v === cur ? 'selected' : ''}>${esc(v)}</option>`).join('');
+}
+
+function renderCarForm(el) {
+  const c = editing, isNew = !c.id;
+  el.onclick = null;
+  el.innerHTML = `
+    <div class="row" style="margin-bottom:12px"><h2 style="margin:0">${isNew ? 'Thêm xe mới' : 'Sửa xe: ' + esc(c.name)}</h2><button class="btn ghost" id="back">← Quay lại</button></div>
+    <form class="panel" id="carForm">
+      <div class="fields">
+        <div class="field"><label for="f_name">Tên xe</label><input id="f_name" value="${esc(c.name)}" required></div>
+        <div class="field"><label for="f_brand">Hãng</label><input id="f_brand" value="${esc(c.brand)}"></div>
+        <div class="field"><label for="f_seats">Số chỗ</label><input id="f_seats" type="number" min="1" max="50" value="${esc(c.seats ?? 5)}" required></div>
+        <div class="field"><label for="f_trans">Hộp số</label><select id="f_trans">${opt(['Số tự động', 'Số sàn'], c.transmission || 'Số tự động')}</select></div>
+        <div class="field"><label for="f_fuel">Nhiên liệu</label><select id="f_fuel">${opt(['Xăng', 'Dầu', 'Điện', 'Hybrid'], c.fuel || 'Xăng')}</select></div>
+        <div class="field"><label for="f_price">Giá thuê / ngày (đồng)</label><input id="f_price" type="number" min="0" step="1000" value="${esc(c.price_per_day ?? 700000)}" required></div>
+      </div>
+      <div class="field"><label for="f_desc">Mô tả</label><textarea id="f_desc">${esc(c.description)}</textarea></div>
+      <div class="field"><label><input id="f_active" type="checkbox" ${c.active === false ? '' : 'checked'}> Hiển thị cho khách</label></div>
+      <button class="btn" type="submit">${isNew ? 'Thêm xe' : 'Lưu thay đổi'}</button>
+    </form>
+    ${isNew ? '<p class="lead" style="margin-top:12px">Lưu xe xong sẽ có thể thêm ảnh.</p>' : `
+    <div class="panel" style="margin-top:16px">
+      <h2>Ảnh xe (${c.images.length})</h2>
+      <div class="imgs">${c.images.map((im) => `<figure><img src="${imgUrl(im.filename)}" alt=""><button class="btn sm danger" data-delimg="${im.id}" aria-label="Xóa ảnh">Xóa</button></figure>`).join('') || '<span class="lead">Chưa có ảnh nào.</span>'}</div>
+      <label for="imgIn">Thêm ảnh (chọn được nhiều ảnh, tự thu nhỏ trước khi tải lên)</label>
+      <input id="imgIn" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple>
+    </div>`}`;
+  $('#back').onclick = () => { editing = null; renderCars(); };
+
+  $('#carForm').onsubmit = (e) => {
+    e.preventDefault();
+    const body = {
+      name: $('#f_name').value, brand: $('#f_brand').value, seats: $('#f_seats').value,
+      transmission: $('#f_trans').value, fuel: $('#f_fuel').value, price_per_day: $('#f_price').value,
+      description: $('#f_desc').value, active: $('#f_active').checked,
+    };
+    run(async () => {
+      const saved = isNew
+        ? await api('/api/admin/cars', { method: 'POST', body })
+        : await api('/api/admin/cars/' + c.id, { method: 'PUT', body });
+      cars = await api('/api/admin/cars');
+      editing = cars.find((x) => x.id === saved.id);
+      renderCars();
+      flash(isNew ? 'Đã thêm xe. Bạn có thể thêm ảnh bên dưới.' : 'Đã lưu thay đổi');
+    });
+  };
+
+  if (!isNew) {
+    $('#imgIn').onchange = (e) => run(async () => {
+      const files = [...e.target.files];
+      for (let i = 0; i < files.length; i++) {
+        flash(`Đang tải ảnh ${i + 1}/${files.length}…`);
+        await api(`/api/admin/cars/${c.id}/images`, { method: 'POST', body: { data: await shrink(files[i]) } });
+      }
+      cars = await api('/api/admin/cars');
+      editing = cars.find((x) => x.id === c.id);
+      renderCars();
+      flash('Đã tải ảnh lên');
+    });
+    el.onclick = (e) => {
+      const b = e.target.closest('[data-delimg]');
+      if (b && confirm('Xóa ảnh này?')) run(async () => {
+        await api('/api/admin/images/' + b.dataset.delimg, { method: 'DELETE' });
+        cars = await api('/api/admin/cars');
+        editing = cars.find((x) => x.id === c.id);
+        renderCars();
+      });
+    };
+  }
+}
+
+async function shrink(file, max = 1600) {
+  const bmp = await createImageBitmap(file);
+  const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const cv = document.createElement('canvas');
+  cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k);
+  cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
+  return cv.toDataURL('image/jpeg', 0.85);
+}
+
+// ---------- đơn đặt ----------
+function renderBookings() {
+  const el = $('#content');
+  el.onclick = null;
+  el.innerHTML = `
+    <h2>Đơn đặt xe (${bookings.length})</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Mã</th><th>Xe</th><th>Khách</th><th>Ngày thuê</th><th>Tổng tiền</th><th>Trạng thái</th><th></th></tr></thead>
+      <tbody>${bookings.map((b) => `<tr>
+        <td>#${b.id}<br><small class="lead">${esc(b.created_at)}</small></td>
+        <td>${esc(b.car_name)}</td>
+        <td><b>${esc(b.customer_name)}</b><br>${esc(b.phone)}${b.note ? `<br><small>${esc(b.note)}</small>` : ''}</td>
+        <td>${fmtDate(b.start_date)} → ${fmtDate(b.end_date)}</td>
+        <td>${money(b.total_price)}</td>
+        <td><span class="badge ${STATUS[b.status][1]}">${STATUS[b.status][0]}</span></td>
+        <td><div class="actions">
+          ${b.status !== 'confirmed' ? `<button class="btn sm" data-st="confirmed" data-id="${b.id}">Xác nhận</button>` : ''}
+          ${b.status !== 'cancelled' ? `<button class="btn sm ghost" data-st="cancelled" data-id="${b.id}">Hủy đơn</button>` : ''}
+          <button class="btn sm danger" data-rm="${b.id}">Xóa</button>
+        </div></td>
+      </tr>`).join('') || '<tr><td colspan="7">Chưa có đơn nào.</td></tr>'}</tbody>
+    </table></div>`;
+  el.onclick = (e) => {
+    const st = e.target.closest('[data-st]'), rm = e.target.closest('[data-rm]');
+    if (st) run(async () => { await api('/api/admin/bookings/' + st.dataset.id, { method: 'PATCH', body: { status: st.dataset.st } }); await reload(); });
+    if (rm && confirm('Xóa hẳn đơn này? (Muốn giữ lịch sử thì chọn "Hủy đơn")')) run(async () => { await api('/api/admin/bookings/' + rm.dataset.rm, { method: 'DELETE' }); await reload(); });
+  };
+}
+
+start();
+</script>
+</body>
+</html>
